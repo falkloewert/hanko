@@ -26,8 +26,8 @@ SMOKE_CMD="factory/smoke.sh"
 ENVIRONMENT_DESC='Hanko `hanko` + hanko-elements `elements` + quickstart `web` + PostgreSQL `db` + Mailpit `mailpit` (SMTP), no internet'
 
 SCOPE_VERIFICATION_RE='(^|[\/._-])(tests?|__tests__|specs?|mocks?|e2e|evidence|fixtures?)([\/._-]|$)|_test\.go$|docker-compose|run-evidence\.sh|smoke\.sh'
-SCOPE_SENSITIVE_RE='(^|[\/._-])(auth|security|migrations?|crypto|session|thirdparty|saml|webauthn)([\/._-]|$)|(^|\/)Dockerfile|(^|\/)(docker-)?compose[^\/]*\.ya?ml$|\.github\/|^factory\/|\.env|secret'
-SCOPE_SENSITIVE_LABEL="Sensitive paths (auth, sessions, crypto, migrations, third party, Docker, CI, factory sandbox, secrets)"
+SCOPE_SENSITIVE_RE='(^|[\/._-])(auth|security|migrations?|crypto|session|thirdparty|saml|webauthn|passcode|credentials?|credential_usage|login|flow_api|flowpilot|rate_limiter)([\/._-]|$)|(^|\/)Dockerfile|(^|\/)(docker-)?compose[^\/]*\.ya?ml$|\.github\/|^factory\/|\.env|secret'
+SCOPE_SENSITIVE_LABEL="Sensitive paths (auth flows, passcodes, sessions, crypto, rate limits, migrations, third party, Docker, CI, factory sandbox, secrets)"
 
 PW_TIMEOUT_MS=60000
 PW_PROOF_TIMEOUT_MS=90000
