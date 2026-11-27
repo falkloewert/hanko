@@ -41,14 +41,23 @@ export async function passcodeFor(request, email) {
 
 export const mailCount = async (request) => (await (await request.get(`${MOCK_URL}/api/v1/messages`)).json()).total;
 
+// hanko-elements dispatches its initial state 500 ms after load and that can replace a flow that already
+// moved on (upstream teamhanko/hanko#3138): wait it out before typing, or the page falls back to "Sign in".
+export async function waitForElementsReady(page) {
+  await page.getByLabel('Email').waitFor();
+  await page.waitForTimeout(800);
+}
+
 // Fast UI steps for regression specs (the proof does them visibly).
 export async function uiLoginToPasscode(page, email) {
   await page.goto('/');
+  await waitForElementsReady(page);
   await page.getByLabel('Email').fill(email);
   await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByRole('heading', { name: 'Enter passcode' })).toBeVisible();
 }
 
+// The sixth digit submits the code (no click on "Continue").
 export async function uiEnterPasscode(page, code) {
   for (let i = 0; i < 6; i++) await page.getByLabel(`passcode-digit-${i + 1}`).fill(code[i]);
 }

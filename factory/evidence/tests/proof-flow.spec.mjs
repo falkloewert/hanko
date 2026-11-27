@@ -2,7 +2,7 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { test, expect, MOCK_URL } from '../scripts/sandbox.mjs';
 import { createProofSession, highlightLocator, highlightAndClick, humanType } from '../scripts/proof-helpers.mjs';
-import { apiLoginToPasscode, apiVerifyPasscode, passcodeFor, mailCount } from './helpers.mjs';
+import { apiLoginToPasscode, apiVerifyPasscode, passcodeFor, mailCount, waitForElementsReady } from './helpers.mjs';
 
 // Proof for teamhanko/hanko#3171: with a strict passcode rate limit, a second login flow for the same
 // email gets no passcode. Typing the first flow's code there must say "not correct" (before the fix:
@@ -42,7 +42,7 @@ test('Level 1 focused proof (#3171): a rate-limited second login answers "passco
   // Step 2/4: this tab starts a second login inside the limit
   await page.goto('/');
   const emailInput = page.getByLabel('Email');
-  await expect(emailInput).toBeVisible();
+  await waitForElementsReady(page);
   await session.beginStep(2, TOTAL_STEPS, 'Second login, same email: rate limited');
   await humanType(page, emailInput, EMAIL);
   await highlightAndClick(page, page.getByRole('button', { name: 'Continue' }));
@@ -57,8 +57,8 @@ test('Level 1 focused proof (#3171): a rate-limited second login answers "passco
 
   // Step 3/4: the first mail's code in the second flow
   await session.beginStep(3, TOTAL_STEPS, 'Code from the first mail: "not correct", no error page');
+  // The sixth digit submits the code.
   for (let i = 0; i < 6; i++) await humanType(page, page.getByLabel(`passcode-digit-${i + 1}`), code[i]);
-  await highlightAndClick(page, page.getByRole('button', { name: 'Continue' }));
   const invalid = page.getByText('The passcode provided was not correct.');
   await expect(invalid).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Enter passcode' })).toBeVisible();

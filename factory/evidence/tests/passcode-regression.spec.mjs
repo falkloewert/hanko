@@ -20,7 +20,6 @@ test('second window inside the rate limit: the first code is "not correct", no e
   await uiLoginToPasscode(window2, 'retry@factory.local');
   await expect(window2.getByText('Too many requests have been made.')).toBeVisible();
   await uiEnterPasscode(window2, code);
-  await window2.getByRole('button', { name: 'Continue' }).click();
   await expect(window2.getByText('The passcode provided was not correct.')).toBeVisible();
   await expect(window2.getByRole('heading', { name: 'Enter passcode' })).toBeVisible();
   await expect(window2.getByText('A technical error has occurred.')).toHaveCount(0);
@@ -32,7 +31,6 @@ test('normal passcode login still signs in', async ({ page, request }) => {
   await uiLoginToPasscode(page, 'single@factory.local');
   const code = await passcodeFor(request, 'single@factory.local');
   await uiEnterPasscode(page, code);
-  await page.getByRole('button', { name: 'Continue' }).click();
   await expect(page.getByRole('heading', { name: 'Enter passcode' })).toHaveCount(0, { timeout: 15_000 });
   await expect(page.getByText('A technical error has occurred.')).toHaveCount(0);
 });
