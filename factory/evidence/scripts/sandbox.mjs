@@ -1,4 +1,4 @@
-// managed by glass-factory kit v1.4.0 (52566f1), do not edit; change factory/evidence.config.sh or factory/evidence/tests/
+// managed by glass-factory kit v1.5.0 (4833ed1), do not edit; change factory/evidence.config.sh or factory/evidence/tests/
 import fs from 'node:fs';
 import { test as base, expect } from '@playwright/test';
 
@@ -50,6 +50,32 @@ const ALLOWED_ORIGINS = new Set(
 
 export { expect };
 
+/**
+ * Puts the sandbox fence on a browser context: allowed origins pass, fixtures are served, every other
+ * request is aborted and collected. The auto fixture does this for the default context; a test that opens
+ * another context (a second window, another device) calls it itself and checks the returned list:
+ *   const second = await browser.newContext({ baseURL: APP_URL });
+ *   const blocked = await fenceContext(second);
+ *   ...
+ *   expect(blocked, 'requests that tried to leave the sandbox').toEqual([]);
+ */
+export async function fenceContext(context) {
+  const blocked = [];
+  // Routes registered later win: catch-all first, fixtures last.
+  await context.route('**/*', (route) => {
+    const url = route.request().url();
+    if (/^(data|blob|about):/.test(url) || ALLOWED_ORIGINS.has(new URL(url).origin)) {
+      return route.continue();
+    }
+    blocked.push(`${route.request().method()} ${url}`);
+    return route.abort('blockedbyclient');
+  });
+  for (const { glob, body, contentType } of FIXTURES) {
+    await context.route(glob, (route) => route.fulfill({ status: 200, contentType, body }));
+  }
+  return blocked;
+}
+
 export const test = base.extend({
   sandbox: [
     async ({ context, request }, use) => {
@@ -58,19 +84,7 @@ export const test = base.extend({
         expect(res.ok(), `${method} ${url}`).toBeTruthy();
       }
 
-      const blocked = [];
-      // Routes registered later win: catch-all first, fixtures last.
-      await context.route('**/*', (route) => {
-        const url = route.request().url();
-        if (/^(data|blob|about):/.test(url) || ALLOWED_ORIGINS.has(new URL(url).origin)) {
-          return route.continue();
-        }
-        blocked.push(`${route.request().method()} ${url}`);
-        return route.abort('blockedbyclient');
-      });
-      for (const { glob, body, contentType } of FIXTURES) {
-        await context.route(glob, (route) => route.fulfill({ status: 200, contentType, body }));
-      }
+      const blocked = await fenceContext(context);
 
       await use();
 

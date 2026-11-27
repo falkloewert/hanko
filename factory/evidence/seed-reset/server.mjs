@@ -1,4 +1,4 @@
-// managed by glass-factory kit v1.4.0 (52566f1), do not edit; change factory/evidence.config.sh or factory/evidence/tests/
+// managed by glass-factory kit v1.5.0 (4833ed1), do not edit; change factory/evidence.config.sh or factory/evidence/tests/
 // Seed reset for the factory sandbox (PostgreSQL). No dependencies.
 //
 //   GET  /health  200 when up
@@ -75,7 +75,8 @@ async function reset() {
     PATH: process.env.PATH,
     PGPASSWORD: target.password,
     PGCONNECT_TIMEOUT: '5',
-    PGOPTIONS: '-c lock_timeout=15s -c statement_timeout=60s',
+    // client_min_messages: without it a TRUNCATE ... CASCADE buries the actual error under NOTICE lines
+    PGOPTIONS: '-c lock_timeout=15s -c statement_timeout=60s -c client_min_messages=warning',
   };
   await new Promise((resolve, reject) =>
     execFile('psql', args, { env, timeout: 90_000 }, (err, _out, stderr) =>

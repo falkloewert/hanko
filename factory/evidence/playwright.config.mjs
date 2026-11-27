@@ -1,4 +1,4 @@
-// managed by glass-factory kit v1.4.0 (52566f1), do not edit; change factory/evidence.config.sh or factory/evidence/tests/
+// managed by glass-factory kit v1.5.0 (4833ed1), do not edit; change factory/evidence.config.sh or factory/evidence/tests/
 import path from 'node:path';
 import { defineConfig } from '@playwright/test';
 

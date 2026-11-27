@@ -38,6 +38,9 @@ Specs live in `factory/evidence/tests/`: `*regression.spec.mjs` (fast, video onl
 `INSPECTOR_URL` from `../scripts/sandbox.mjs` and the step helpers from `../scripts/proof-helpers.mjs`.
 The auto fixture resets the project state before each test, routes fixtures, and fails the test if a request
 leaves the sandbox. The quality gate (`specs_use_sandbox_fixture`) fails if any spec imports `@playwright/test` (or `playwright`) directly.
+A test that opens another browser context (a second window or device) fences it with `fenceContext(context)`
+from the same module and checks the returned list; the proof video records one page, so a second tab's part of
+a proof runs through the app's API.
 Unit test runners of the project collect `*.spec.mjs` by default: exclude the factory folder from them (vitest
 `test.exclude`, jest `testPathIgnorePatterns`, CI scripts that list test files); `install.sh` points out the configs it finds. Quality gate and report formats: see the skill `level1-evidence`.
 
@@ -68,9 +71,12 @@ endpoint gets the kit's seed-reset service instead of a change to its code:
 - a seed that starts with a psql backslash command. The seed goes to the server as SQL (`psql -c`), so
   `\connect` and other meta-commands never run; psql gets no URL, no inherited `PG*` environment and no `.psqlrc`.
 
-`seed.sql` is project-owned and plain SQL (up to about 120 KB, the size of one command argument): empty the
-app tables (keep the migration table), insert the seed rows, and start with a check of `current_database()`
-as a second fence. MySQL and other databases are not supported yet.
+`seed.sql` is project-owned and plain SQL (up to about 120 KB, the size of one command argument): start with
+a check of `current_database()` as a second fence, remove the user data, insert the seed rows. Do not empty
+every table: migrations often insert reference rows (a default tenant, roles, settings) and the app may keep
+keys or caches in the database; truncate the user-data roots (`users`, sessions, flows, logs) with `CASCADE`
+instead. State outside the database (in-memory rate limiters, caches) is not reset: give every test its own
+seed user, or restart the service. MySQL and other databases are not supported yet.
 
 Logins: a reset usually ends every session (users are re-created). Log in inside each test through a
 small project helper next to the specs (`tests/helpers.mjs`); the proof types it visibly, regression
