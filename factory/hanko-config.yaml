@@ -24,11 +24,11 @@ webauthn:
 session:
   cookie:
     secure: false
-server:
-  public:
-    cors:
-      allow_origins:
-        - "http://web:8080"
+# Hanko v3: cors is tenant config at the top level (upstream deploy/docker-compose/config.yaml still
+# has the old server.public.cors path, which v3 ignores).
+cors:
+  allow_origins:
+    - "http://web:8080"
 # The strict passcode limit reported in teamhanko/hanko#3171
 # (1 passcode per 5m30s per user), so a second login flow hits the limiter.
 rate_limiter:
