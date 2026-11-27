@@ -32,7 +32,7 @@ test('Level 1 focused proof (#3171): a rate-limited second login answers "passco
   await expect(mailRow).toBeVisible();
   session.markReady();
 
-  // Step 1/4: the first tab's passcode mail
+  // Step 1/4: flow A's passcode mail
   await session.beginStep(1, TOTAL_STEPS, 'Flow A (other tab, via API): passcode mail in Mailpit');
   await highlightLocator(page, mailRow);
   await session.finishStep({
@@ -40,7 +40,7 @@ test('Level 1 focused proof (#3171): a rate-limited second login answers "passco
     assertion: `Login flow A (standing for another tab, driven through the flow API) reached passcode_confirmation; Mailpit holds its passcode mail to ${EMAIL}`,
   });
 
-  // Step 2/4: this tab starts a second login inside the limit
+  // Step 2/4: flow B (this browser) starts a second login inside the limit
   await page.goto('/');
   const emailInput = page.getByLabel('Email');
   await waitForElementsReady(page);
@@ -56,7 +56,7 @@ test('Level 1 focused proof (#3171): a rate-limited second login answers "passco
     assertion: 'Flow B shows "Enter passcode" with "Too many requests have been made." (the passcode rate limit refused a second mail)',
   });
 
-  // Step 3/4: the first mail's code in the second flow
+  // Step 3/4: flow A's code in flow B
   await session.beginStep(3, TOTAL_STEPS, 'Flow B, code from flow A\'s mail: "not correct", no error page');
   // The sixth digit submits the code.
   for (let i = 0; i < 6; i++) await humanType(page, page.getByLabel(`passcode-digit-${i + 1}`), code[i]);
@@ -78,7 +78,7 @@ test('Level 1 focused proof (#3171): a rate-limited second login answers "passco
   await page.goto(`${MOCK_URL}/`);
   const counter = page.getByText('1-1 of 1');
   await expect(counter).toBeVisible();
-  await session.beginStep(4, TOTAL_STEPS, 'Flow A (API) signs in: HTTP 200 success; 1 mail in total');
+  await session.beginStep(4, TOTAL_STEPS, 'One passcode mail in total (flow A signs in via API)');
   await highlightLocator(page, page.getByText(EMAIL).first());
   await highlightLocator(page, counter);
   await session.finishStep({
