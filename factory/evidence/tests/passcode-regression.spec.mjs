@@ -1,4 +1,4 @@
-import { test, expect } from '../scripts/sandbox.mjs';
+import { test, expect, fenceContext } from '../scripts/sandbox.mjs';
 import { passcodeFor, uiLoginToPasscode, uiEnterPasscode } from './helpers.mjs';
 
 // #3171 in the browser: a second window (own browser context) starts a login for the same email inside
@@ -8,14 +8,7 @@ test('second window inside the rate limit: the first code is "not correct", no e
   const code = await passcodeFor(request, 'retry@factory.local');
 
   const second = await browser.newContext({ baseURL: process.env.APP_URL, serviceWorkers: 'block' });
-  // The kit fences only the default context: the second window gets the same fence by hand.
-  const blocked = [];
-  await second.route('**/*', (route) => {
-    const url = route.request().url();
-    if (/^http:\/\/(web:8080|hanko:8000|elements)\//.test(url)) return route.continue();
-    blocked.push(url);
-    return route.abort('blockedbyclient');
-  });
+  const blocked = await fenceContext(second);
   const window2 = await second.newPage();
   await uiLoginToPasscode(window2, 'retry@factory.local');
   await expect(window2.getByText('Too many requests have been made.')).toBeVisible();
