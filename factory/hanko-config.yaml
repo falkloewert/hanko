@@ -1,0 +1,42 @@
+# Hanko backend config of the factory sandbox (see AGENTS.md, "Factory sandbox"). Dummy values only.
+database:
+  user: hanko
+  password: local_dev_only
+  host: db
+  port: 5432
+  database: hanko_factory
+  dialect: postgres
+email_delivery:
+  smtp:
+    host: "mailpit"
+    port: "1025"
+  from_address: noreply@factory.local
+secrets:
+  keys:
+    - local-dev-only-not-a-secret-key
+service:
+  name: Hanko Factory Sandbox
+webauthn:
+  relying_party:
+    id: web
+    origins:
+      - "http://web:8080"
+session:
+  cookie:
+    secure: false
+server:
+  public:
+    cors:
+      allow_origins:
+        - "http://web:8080"
+# The strict passcode limit reported in teamhanko/hanko#3171
+# (1 passcode per 5m30s per user), so a second login flow hits the limiter.
+rate_limiter:
+  enabled: true
+  store: in_memory
+  passcode_limits:
+    tokens: 1
+    interval: 5m30s
+# As in #3171: the email passcode is the only credential.
+password:
+  enabled: false

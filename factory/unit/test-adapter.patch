@@ -1,0 +1,104 @@
+diff --git a/backend/flow_api/flow_locker/redis_test.go b/backend/flow_api/flow_locker/redis_test.go
+index f89fb7eb..5bbb9578 100644
+--- a/backend/flow_api/flow_locker/redis_test.go
++++ b/backend/flow_api/flow_locker/redis_test.go
+@@ -3,6 +3,7 @@ package flow_locker
+ import (
+ 	"context"
+ 	"fmt"
++	"os"
+ 	"sync"
+ 	"testing"
+ 	"time"
+@@ -25,6 +26,12 @@ type RedisLockerTestSuite struct {
+ func (suite *RedisLockerTestSuite) SetupSuite() {
+ 	var err error
+ 
++	// glass-factory sandbox: no Docker socket in the test container; use the sandbox's Redis.
++	if addr := os.Getenv("FACTORY_TEST_REDIS_ADDR"); addr != "" {
++		suite.redisAddress = addr
++		return
++	}
++
+ 	suite.pool, err = dockertest.NewPool("")
+ 	require.NoError(suite.T(), err, "Could not construct pool")
+ 
+diff --git a/backend/test/database.go b/backend/test/database.go
+index 5cc4969e..6573b9ba 100644
+--- a/backend/test/database.go
++++ b/backend/test/database.go
+@@ -8,6 +8,9 @@ import (
+ 	_ "github.com/lib/pq"
+ 	"github.com/ory/dockertest/v3"
+ 	"github.com/ory/dockertest/v3/docker"
++	"os"
++	"regexp"
++	"strings"
+ 	"time"
+ )
+ 
+@@ -26,6 +29,11 @@ type TestDB struct {
+ // StartDB starts a database in a docker container with the specified dialect and name.
+ // The name is used to name the container, so that multiple container can be started in parallel.
+ func StartDB(name string, dialect string) (*TestDB, error) {
++	// glass-factory sandbox: no Docker socket in the test container. With FACTORY_TEST_DB_HOST set, every
++	// suite gets a fresh database on that PostgreSQL server instead of a container of its own.
++	if host := os.Getenv("FACTORY_TEST_DB_HOST"); host != "" && dialect == "postgres" {
++		return startFactoryDB(host, name)
++	}
+ 	// uses a sensible default on windows (tcp/http) and linux/osx (socket)
+ 	pool, err := dockertest.NewPool("")
+ 	if err != nil {
+@@ -97,6 +105,9 @@ func PurgeDB(db *TestDB) error {
+ 	if db == nil {
+ 		return nil
+ 	}
++	if db.pool == nil {
++		return purgeFactoryDB(db)
++	}
+ 	if err := db.pool.Purge(db.resource); err != nil {
+ 		return fmt.Errorf("could not purge resource: %w", err)
+ 	}
+@@ -156,3 +167,42 @@ func getDsn(dialect string, hostAndPort string) string {
+ 		return ""
+ 	}
+ }
++
++// startFactoryDB creates database "test_<name>" ("test" in the name: testfixtures refuses other databases) on the sandbox test server (glass-factory adapter).
++func startFactoryDB(host string, name string) (*TestDB, error) {
++	dbName := "test_" + regexp.MustCompile(`[^a-z0-9_]`).ReplaceAllString(strings.ToLower(name), "_")
++	admin, err := sql.Open("postgres", fmt.Sprintf("postgres://%s:%s@%s/postgres?sslmode=disable", database_user, database_password, host))
++	if err != nil {
++		return nil, fmt.Errorf("could not open test server: %w", err)
++	}
++	defer admin.Close()
++	if _, err = admin.Exec(fmt.Sprintf(`DROP DATABASE IF EXISTS %q`, dbName)); err != nil {
++		return nil, fmt.Errorf("could not drop %s: %w", dbName, err)
++	}
++	if _, err = admin.Exec(fmt.Sprintf(`CREATE DATABASE %q`, dbName)); err != nil {
++		return nil, fmt.Errorf("could not create %s: %w", dbName, err)
++	}
++	dsn := fmt.Sprintf("postgres://%s:%s@%s/%s?sslmode=disable", database_user, database_password, host, dbName)
++	db, err := sql.Open("postgres", dsn)
++	if err != nil {
++		return nil, err
++	}
++	return &TestDB{DatabaseUrl: dsn, DbCon: db, Dialect: "postgres"}, nil
++}
++
++func purgeFactoryDB(db *TestDB) error {
++	_ = db.DbCon.Close()
++	dbName := db.DatabaseUrl[strings.LastIndex(db.DatabaseUrl, "/")+1 : strings.Index(db.DatabaseUrl, "?")]
++	host := os.Getenv("FACTORY_TEST_DB_HOST")
++	admin, err := sql.Open("postgres", fmt.Sprintf("postgres://%s:%s@%s/postgres?sslmode=disable", database_user, database_password, host))
++	if err != nil {
++		return err
++	}
++	defer admin.Close()
++	// PostgreSQL 12 (as upstream tests) has no DROP DATABASE ... WITH (FORCE)
++	if _, err = admin.Exec(`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = $1 AND pid <> pg_backend_pid()`, dbName); err != nil {
++		return err
++	}
++	_, err = admin.Exec(fmt.Sprintf(`DROP DATABASE IF EXISTS %q`, dbName))
++	return err
++}

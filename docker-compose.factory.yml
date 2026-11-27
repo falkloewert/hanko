@@ -1,0 +1,175 @@
+# Factory sandbox: Hanko backend, hanko-elements and the quickstart app (all built from this checkout),
+# PostgreSQL, Mailpit as the SMTP server (mail inspector) and the kit's seed-reset. No real mail, no
+# third-party OAuth, no secrets. See AGENTS.md, "Factory sandbox".
+#
+#   docker compose -f docker-compose.factory.yml up -d --build --wait
+#   factory/smoke.sh
+#   docker compose -f docker-compose.factory.yml down -v
+#
+# Evidence run (Go tests, smoke, Playwright proof video, quality gate; config in factory/evidence.config.sh):
+#   factory/evidence/run-evidence.sh
+#
+# The browser inside the sandbox uses http://web:8080 (quickstart app), http://hanko:8000 (Hanko public API)
+# and http://elements (hanko-elements script). Parallel runs: set COMPOSE_PROJECT_NAME and the *_PORT variables.
+
+# Own project name: without it Compose uses the folder name (hanko), the usual name of a real install.
+name: hanko-factory
+
+services:
+  db:
+    image: postgres:12-alpine   # same major as upstream compose and tests
+    environment:
+      POSTGRES_USER: hanko
+      POSTGRES_PASSWORD: local_dev_only
+      POSTGRES_DB: hanko_factory
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "hanko", "-d", "hanko_factory"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    networks: [sandbox]
+
+  migrate:
+    build: ./backend
+    command: ["--config", "/etc/config/config.yaml", "migrate", "up"]
+    volumes:
+      - ./factory/hanko-config.yaml:/etc/config/config.yaml:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    networks: [sandbox]
+
+  hanko:
+    build: ./backend
+    command: ["serve", "--config", "/etc/config/config.yaml", "all"]
+    volumes:
+      - ./factory/hanko-config.yaml:/etc/config/config.yaml:ro
+    ports:
+      - "127.0.0.1:${FACTORY_HANKO_PORT:-18000}:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_healthy
+    healthcheck:
+      # distroless image (no shell, no curl): the binary's own readiness check on /health/ready
+      test: ["CMD", "/hanko", "isready", "--config", "/etc/config/config.yaml", "public"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    networks: [sandbox]
+
+  elements:
+    build: ./frontend
+    networks: [sandbox]
+
+  # The quickstart app with hanko-elements; the browser reaches everything by service name.
+  web:
+    build: ./quickstart
+    environment:
+      HANKO_URL: http://hanko:8000
+      HANKO_URL_INTERNAL: http://hanko:8000
+      HANKO_ELEMENT_URL: http://elements/elements.js
+      HANKO_FRONTEND_SDK_URL: http://elements/sdk.modern.js
+    ports:
+      - "127.0.0.1:${FACTORY_WEB_PORT:-18888}:8080"
+    depends_on:
+      hanko:
+        condition: service_healthy
+      elements:
+        condition: service_started
+    networks: [sandbox]
+
+  # SMTP server for the sandbox: catches every mail, shows it at http://mailpit:8025 (mail inspector),
+  # API under /api/v1 (DELETE /api/v1/messages clears it).
+  mailpit:
+    image: axllent/mailpit:v1.27.11
+    environment:
+      MP_SMTP_AUTH_ACCEPT_ANY: "true"
+      MP_SMTP_AUTH_ALLOW_INSECURE: "true"
+    ports:
+      - "127.0.0.1:${FACTORY_MAIL_PORT:-18025}:8025"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8025/livez"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    networks: [sandbox]
+
+  # Back to factory/seed.sql before every browser test (kit service, refuses anything but a
+  # *_factory database on this network).
+  seed-reset:
+    build: ./factory/evidence/seed-reset
+    environment:
+      DATABASE_URL: postgresql://hanko:local_dev_only@db:5432/hanko_factory
+    volumes:
+      - ./factory/seed.sql:/seed/seed.sql:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8090/health"]
+      interval: 2s
+      timeout: 2s
+      retries: 15
+    networks: [sandbox]
+
+  # PostgreSQL for the Go test suites only: each suite creates and drops its own database here
+  # (factory/unit/test-adapter.patch), instead of starting containers through a Docker socket.
+  testdb:
+    image: postgres:12-alpine
+    command: ["postgres", "-c", "max_connections=400", "-c", "fsync=off"]
+    environment:
+      POSTGRES_USER: hanko
+      POSTGRES_PASSWORD: hanko
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "hanko", "-h", "127.0.0.1"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    networks: [sandbox]
+
+  # Redis for the flow locker test suite only.
+  testredis:
+    image: redis:8-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    networks: [sandbox]
+
+  # Go tests (go test ./...): idles until run-evidence.sh execs them.
+  unit:
+    build:
+      context: .
+      dockerfile: factory/unit/Dockerfile
+    environment:
+      FACTORY_TEST_DB_HOST: testdb:5432
+      FACTORY_TEST_REDIS_ADDR: testredis:6379
+    depends_on:
+      testdb:
+        condition: service_healthy
+      testredis:
+        condition: service_healthy
+    networks: [sandbox]
+
+  # Playwright browser tests (profile "evidence", started by factory/evidence/run-evidence.sh).
+  evidence:
+    profiles: ["evidence"]
+    build:
+      context: ./factory/evidence
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    depends_on:
+      web:
+        condition: service_started
+      mailpit:
+        condition: service_healthy
+      seed-reset:
+        condition: service_healthy
+    volumes:
+      - ${ARTIFACTS_DIR:-./factory/artifacts}:/artifacts
+    networks: [sandbox]
+
+networks:
+  sandbox:
