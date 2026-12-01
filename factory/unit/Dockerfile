@@ -11,5 +11,5 @@ COPY backend/ ./
 COPY factory/unit/test-adapter.patch /tmp/
 RUN git apply -p2 /tmp/test-adapter.patch
 RUN HANKO_VERSION=factory go generate ./... && go build ./test/
-COPY factory/unit/gotest-tap.sh /usr/local/bin/factory-gotest-tap
+COPY factory/evidence/converters/gotest-tap.sh /usr/local/bin/factory-gotest-tap
 CMD ["sleep", "infinity"]

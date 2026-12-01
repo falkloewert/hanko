@@ -1,4 +1,4 @@
-// managed by glass-factory kit v1.5.0 (4833ed1), do not edit; change factory/evidence.config.sh or factory/evidence/tests/
+// managed by glass-factory kit v1.6.0 (1037c40), do not edit; change factory/evidence.config.sh or factory/evidence/tests/
 /**
  * Deterministic classifier for PR/workspace changed files.
  * Shared between generate-report.mjs and quality-gate.mjs so rules never drift.

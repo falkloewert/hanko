@@ -20,7 +20,7 @@ RESET_REQUESTS="POST http://seed-reset:8090/reset; DELETE $MOCK_URL/api/v1/messa
 UNIT_RUNNER=service
 UNIT_SERVICE=unit
 UNIT_LABEL="Go tests (go test ./...)"
-UNIT_CMD='go test -json ./... 2>&1 | factory-gotest-tap'
+UNIT_CMD='go test -json ./... >/tmp/gotest.json 2>&1; rc=$?; factory-gotest-tap </tmp/gotest.json; exit $rc'
 SMOKE_CMD="factory/smoke.sh"
 
 ENVIRONMENT_DESC='Hanko `hanko` + hanko-elements `elements` + quickstart `web` + PostgreSQL `db` + Mailpit `mailpit` (SMTP), no internet'

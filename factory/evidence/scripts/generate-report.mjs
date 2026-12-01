@@ -1,4 +1,4 @@
-// managed by glass-factory kit v1.5.0 (4833ed1), do not edit; change factory/evidence.config.sh or factory/evidence/tests/
+// managed by glass-factory kit v1.6.0 (1037c40), do not edit; change factory/evidence.config.sh or factory/evidence/tests/
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -235,6 +235,12 @@ async function readUnitResults() {
   let durationMs = 0;
 
   for (const line of tapRaw.split(/\r?\n/)) {
+    // Test file of the case above, written by run-evidence.sh from the runner's YAML block.
+    const locationMatch = line.match(/^  location: '(.+)'$/);
+    if (locationMatch && cases.length > 0) {
+      cases[cases.length - 1].location = locationMatch[1];
+      continue;
+    }
     const caseMatch = line.match(/^(ok|not ok)\s+\d+\s+-\s+(.+)$/);
     if (caseMatch) {
       const rawTitle = caseMatch[2].trim();
@@ -286,6 +292,54 @@ async function readUnitResults() {
     todo === 0;
 
   return { exitCode: effectiveExitCode, total, passed, failed, skipped, knownSkips, cancelled, todo, durationMs, cases, ok };
+}
+
+const segments = (p) => p.split('/').filter(Boolean);
+
+function sharedTail(a, b) {
+  const x = segments(a);
+  const y = segments(b);
+  let n = 0;
+  while (n < x.length && n < y.length && x[x.length - 1 - n] === y[y.length - 1 - n]) n += 1;
+  return { n, full: n > 0 && n === Math.min(x.length, y.length) };
+}
+
+// Same path seen from two roots (/repo/app/x.test.mjs vs demo/app/x.test.mjs, Go import path vs repo dir):
+// the shorter path is a tail of the longer one, or both share at least two trailing segments.
+function samePath(a, b) {
+  const { n, full } = sharedTail(a, b);
+  return full || n >= 2;
+}
+
+const testStem = (p) => (segments(p).at(-1) || '').replace(/\.[^.]+$/, '').replace(/([._-](test|spec)s?)+$/i, '');
+
+/**
+ * Where the failing unit case comes from and whether this change touched it (issue #22).
+ * Location: the runner's YAML "location" (node:test, Go converter), else a path in the case title (vitest).
+ * touched: the test file itself, a changed file in its package directory (Go: location is the package),
+ * or a changed file with the same stem (src/validation.mjs for test/validation.test.mjs).
+ */
+function unitFailureOrigin(testCase, changedPaths) {
+  // Returns touched: true | false | null (cannot tell).
+  const raw =
+    testCase.location ||
+    (testCase.title.match(/(?:^|[\s(])((?:[\w@.-]+\/)*[\w@-]+[._-](?:test|spec)s?\.\w+|(?:[\w@.-]+\/)+[\w@.-]+\.\w+)/i) || [])[1];
+  if (!raw) return { file: null, touched: null };
+  const file = raw.replace(/^file:\/\//, '').replace(/(:\d+)+$/, '').replace(/`/g, '');
+  // No change set (no git base, CHANGED_FILES empty): never claim "untouched".
+  if (changedPaths.length === 0) return { file, touched: null };
+  const stem = testStem(file);
+  const touched = changedPaths.some((c) => {
+    const dir = segments(c).slice(0, -1).join('/');
+    return (
+      samePath(file, c) ||
+      (dir && sharedTail(file, dir).full) ||
+      (stem && testStem(c) === stem)
+    );
+  });
+  // A package (Go import path, no file extension) may live under another module path: unmatched means unknown.
+  if (!touched && !/\.\w+$/.test(segments(file).at(-1) || '')) return { file, touched: null };
+  return { file, touched };
 }
 
 async function readChangedFiles() {
@@ -473,13 +527,14 @@ async function main() {
   }
 
   if (proofSteps.steps.length > 0) {
-    visualProofLines.push('', '### Step-by-Step Result Screenshots *(Full 1280×720 – click any image to zoom)*');
+    visualProofLines.push('', '### Step-by-Step Result Screenshots *(video frame size – click any image to zoom)*');
     for (const s of proofSteps.steps) {
       const leadLabel = typeof s.leadInSeconds === 'number' ? `lead ${s.leadInSeconds}s, ` : '';
       const gapLabel = typeof s.minActionGapSeconds === 'number' ? `min action gap ${s.minActionGapSeconds}s, ` : '';
+      const fullPageLabel = s.fullPage ? 'full page screenshot, ' : '';
       visualProofLines.push(
         '',
-        `**Step ${s.step}/${s.total} – ${s.title}** *(${leadLabel}${gapLabel}hold ${s.endHoldSeconds}s, total ${s.durationSeconds}s)*`,
+        `**Step ${s.step}/${s.total} – ${s.title}** *(${fullPageLabel}${leadLabel}${gapLabel}hold ${s.endHoldSeconds}s, total ${s.durationSeconds}s)*`,
         `> **Verified:** ${s.assertion}`,
         '',
         `![Step ${s.step}/${s.total}: ${s.title}](${s.screenshot})`
@@ -512,12 +567,50 @@ async function main() {
     const msg = stripAnsi(err?.message || String(err)).split('\n')[0].trim();
     failureLines.push(`- **Playwright Suite Error:** \`${msg}\``);
   }
+  // Red unit cases: is the test file part of this change? The verdict stays FAIL either way.
+  // Cases run-evidence.sh writes itself (smoke command, unusable unit output) have no test file.
+  const failedUnitCases = unit
+    ? unit.cases.filter((c) => c.status === 'FAIL' && !/^(smoke: |unit command exited )/.test(c.title))
+    : [];
+  const MAX_UNIT_FAILURE_LINES = 20;
+  for (const c of failedUnitCases.slice(0, MAX_UNIT_FAILURE_LINES)) {
+    const { file, touched } = unitFailureOrigin(c, scope.all);
+    const origin =
+      file === null
+        ? 'test file unknown (the runner printed no location): check by hand whether this change touches it'
+        : touched === null
+          ? `\`${file}\`: cannot tell whether this change touches it (no change set, or a package not matched to the changed files): check by hand`
+          : touched
+          ? `\`${file}\` touched by this change (test file, its package or a same-named source file)`
+          : `\`${file}\` not touched by this change, possibly flaky (re-run; a red result again points to changed code it imports)`;
+    failureLines.push(`- **${UNIT_LABEL} FAIL: ${escapeCell(c.title).replace(/`/g, "'")}:** ${origin}`);
+  }
+  if (failedUnitCases.length > MAX_UNIT_FAILURE_LINES) {
+    failureLines.push(`- *${failedUnitCases.length - MAX_UNIT_FAILURE_LINES} more failing ${UNIT_LABEL} cases in the details below*`);
+  }
   const failureDetailsSection = failureLines.length
     ? ['## Failure Details', '', ...failureLines, ''].join('\n')
     : '';
 
-  // Scope & Verification Integrity (always visible, never collapsed)
+  // Scope & Verification Integrity (always visible, never collapsed). Sensitive production code leads in bold;
+  // sensitive paths that are tests, mocks or sandbox files follow on one line (they are listed below too).
   const scopeLines = ['## Scope & Verification Integrity'];
+  const sensitiveProduction = scope.sensitive.filter((p) => !scope.verification.includes(p));
+  const sensitiveVerification = scope.sensitive.filter((p) => scope.verification.includes(p));
+  const sensitiveVerificationNote = sensitiveVerification.length
+    ? `test / mock / sandbox files (listed below): ${sensitiveVerification.map((p) => `\`${p}\``).join(', ')}`
+    : '';
+  if (sensitiveProduction.length > 0) {
+    scopeLines.push(
+      '- **Sensitive paths touched (UI proof videos do NOT substitute for manual code/security review):**',
+      ...sensitiveProduction.map((p) => `  - **\`${p}\`**`),
+      ...(sensitiveVerificationNote ? [`  - Also matched, ${sensitiveVerificationNote}`] : [])
+    );
+  } else if (sensitiveVerificationNote) {
+    scopeLines.push(`- **Sensitive paths touched:** none in production code; matched only by ${sensitiveVerificationNote}`);
+  } else {
+    scopeLines.push(`- **${SCOPE_SENSITIVE_LABEL}:** None detected.`);
+  }
   if (scope.verification.length > 0) {
     scopeLines.push(
       '- **Modified test / mock / sandbox files (inspect assertions carefully to confirm no checks were weakened):**',
@@ -525,14 +618,6 @@ async function main() {
     );
   } else {
     scopeLines.push('- **Test / mock / sandbox files:** Unchanged.');
-  }
-  if (scope.sensitive.length > 0) {
-    scopeLines.push(
-      '- **Sensitive paths touched (UI proof videos do NOT substitute for manual code/security review):**',
-      ...scope.sensitive.map((p) => `  - \`${p}\``)
-    );
-  } else {
-    scopeLines.push(`- **${SCOPE_SENSITIVE_LABEL}:** None detected.`);
   }
 
   // Detailed Test Tables inside collapsible <details> so the PR comment stays crisp and scannable

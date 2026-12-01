@@ -1,4 +1,4 @@
-// managed by glass-factory kit v1.5.0 (4833ed1), do not edit; change factory/evidence.config.sh or factory/evidence/tests/
+// managed by glass-factory kit v1.6.0 (1037c40), do not edit; change factory/evidence.config.sh or factory/evidence/tests/
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
@@ -409,7 +409,7 @@ async function main() {
         : pacingIssues.join('; ')
     );
 
-    // 7. Inline preview quality: smooth high-res GIF (>=10fps, >=800px) + full-res (>=1000px) step screenshots embedded
+    // 7. Inline preview quality: smooth high-res GIF (>=10fps, >=800px) + step screenshots at video size embedded
     const previewIssues = [];
     const gifPath = path.join(previewDir, 'proof-preview.gif');
     const gifStat = await statSafe(gifPath);
@@ -453,6 +453,18 @@ async function main() {
           if (shotMeta.width < minShotWidth) {
             previewIssues.push(`${shotRel} too low-res for zoom (${shotMeta.width}px < ${minShotWidth}px)`);
           }
+          // A step screenshot shows the frame of the video: same size, or (fullPage opt-in) same width and taller.
+          if (mp4Meta) {
+            const sizeOk = s.fullPage
+              ? shotMeta.width === mp4Meta.width && shotMeta.height >= mp4Meta.height
+              : shotMeta.width === mp4Meta.width && shotMeta.height === mp4Meta.height;
+            if (!sizeOk) {
+              previewIssues.push(
+                `${shotRel} is ${shotMeta.width}x${shotMeta.height}, video is ${mp4Meta.width}x${mp4Meta.height}` +
+                  (s.fullPage ? ' (fullPage: same width, at least as tall)' : ' (use the viewport, or finishStep({ fullPage: true }) for this step)')
+              );
+            }
+          }
         } catch (err) {
           previewIssues.push(`ffprobe failed on ${shotRel}: ${err.message}`);
         }
@@ -466,7 +478,7 @@ async function main() {
       'inline_preview_quality',
       previewIssues.length === 0,
       previewIssues.length === 0
-        ? `GIF ${gifMeta.width}x${gifMeta.height} @ ${gifMeta.fps}fps (${gifStat.size} B) + ${stepList.length} full-res (>=${minShotWidth}px) step screenshots + direct MP4 link embedded`
+        ? `GIF ${gifMeta.width}x${gifMeta.height} @ ${gifMeta.fps}fps (${gifStat.size} B) + ${stepList.length} step screenshots (${stepList.filter((s) => s.fullPage).length} fullPage) at video size (${mp4Meta ? `${mp4Meta.width}x${mp4Meta.height}` : 'n/a'}) + direct MP4 link embedded`
         : previewIssues.join('; ')
     );
   }

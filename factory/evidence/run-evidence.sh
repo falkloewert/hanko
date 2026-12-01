@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# managed by glass-factory kit v1.5.0 (4833ed1), do not edit; change factory/evidence.config.sh or factory/evidence/tests/
+# managed by glass-factory kit v1.6.0 (1037c40), do not edit; change factory/evidence.config.sh or factory/evidence/tests/
 set -euo pipefail
 
 # Level 0 + Level 1 evidence run for a project's factory sandbox, inside isolated Docker containers:
@@ -301,7 +301,16 @@ case "$UNIT_RUNNER" in
     printf '%s\n' "$UNIT_OUT"
     UNIT_CASES=0
     UNIT_CASE_FAILS=0
+    AWAIT_LOCATION=false
     while IFS= read -r line; do
+      # The test file of a failing top-level case ("  location: '<file:line:col>'" in its YAML block, node:test
+      # and the Go converter), kept for the report: is the failing test touched by this change?
+      if [[ "$AWAIT_LOCATION" == "true" && "$line" =~ ^\ \ location:\ \'?([^\']+)\'?$ ]]; then
+        TAP_BODY+="  ---"$'\n'"  location: '${BASH_REMATCH[1]}'"$'\n'"  ..."$'\n'
+        AWAIT_LOCATION=false
+        continue
+      fi
+      [[ "$line" != "  ..." ]] || AWAIT_LOCATION=false
       # Top-level cases, and nested ones (indented, e.g. inside describe) only when they carry a
       # SKIP/TODO directive: their parent reports pass/fail, but a nested skip must not go unseen.
       if [[ "$line" =~ ^([[:space:]]*)(ok|not\ ok)(\ [0-9]+)?\ -\ (.+)$ ]]; then
@@ -314,7 +323,11 @@ case "$UNIT_RUNNER" in
         fails_before=$T_FAIL
         tap_case "$result" "$name"
         UNIT_CASES=$((UNIT_CASES + 1))
-        [[ "$T_FAIL" -eq "$fails_before" ]] || UNIT_CASE_FAILS=$((UNIT_CASE_FAILS + 1))
+        AWAIT_LOCATION=false
+        if [[ "$T_FAIL" -ne "$fails_before" ]]; then
+          UNIT_CASE_FAILS=$((UNIT_CASE_FAILS + 1))
+          AWAIT_LOCATION=true
+        fi
       fi
     done <<< "$UNIT_OUT"
     if [[ "$UNIT_CASES" -eq 0 || ( "$UNIT_CMD_EXIT" -ne 0 && "$UNIT_CASE_FAILS" -eq 0 ) ]]; then

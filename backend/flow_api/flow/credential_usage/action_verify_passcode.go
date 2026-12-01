@@ -35,12 +35,15 @@ func (a VerifyPasscode) Execute(c flowpilot.ExecutionContext) error {
 		return c.Error(flowpilot.ErrorFormDataInvalid)
 	}
 
-	if !c.Stash().Get(shared.StashPathPasscodeID).Exists() {
-		return errors.New("passcode_id does not exist in the stash")
+	var err error
+	if c.Stash().Get(shared.StashPathPasscodeID).Exists() {
+		passcodeID := uuid.FromStringOrNil(c.Stash().Get(shared.StashPathPasscodeID).String())
+		err = deps.PasscodeService.VerifyPasscodeCode(deps.Tx, passcodeID, c.Input().Get("code").String(), deps.TenantID)
+	} else {
+		// No passcode was sent in this flow, e.g. because the passcode rate limit refused the send.
+		// No code can match: answer (and audit log) as for an unknown passcode instead of failing the flow.
+		err = services.ErrorPasscodeNotFound
 	}
-
-	passcodeID := uuid.FromStringOrNil(c.Stash().Get(shared.StashPathPasscodeID).String())
-	err := deps.PasscodeService.VerifyPasscodeCode(deps.Tx, passcodeID, c.Input().Get("code").String(), deps.TenantID)
 	if err != nil {
 		if errors.Is(err, services.ErrorPasscodeInvalid) ||
 			errors.Is(err, services.ErrorPasscodeNotFound) ||
