@@ -1,4 +1,4 @@
-// managed by glass-factory kit v1.5.0 (4833ed1), do not edit; change factory/evidence.config.sh or factory/evidence/tests/
+// managed by glass-factory kit v1.6.0 (1037c40), do not edit; change factory/evidence.config.sh or factory/evidence/tests/
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
@@ -7,7 +7,7 @@ import path from 'node:path';
  * - Enforces readable per-step pacing & end-state resting pauses (instead of arbitrary total duration)
  * - Uses genuine character-by-character typing (`pressSequentially`) and clear click rings
  * - Records `trimStartSeconds` after initial data loads so frame 1 never flashes an empty 0/0/0 state
- * - Captures full-resolution (1280x720) result screenshots & writes `proof-steps.json` for quality-gate.mjs
+ * - Captures viewport (1280x720, same frame as the video) result screenshots & writes `proof-steps.json` for quality-gate.mjs
  */
 
 // Viewer pacing inside a step: ring shown before each action, pause after it so the result can be read.
@@ -187,7 +187,9 @@ export function createProofSession(page, { outDir, screenshotDir }) {
       await showStepBanner(page, `Step ${activeStep.step}/${activeStep.total}`, activeStep.title);
     },
 
-    async finishStep({ screenshotFile, assertion, minStepMs = 3000, holdEndMs = 1800 }) {
+    // fullPage: true captures the whole scrolled page for this step (opt-in); by default the screenshot shows
+    // exactly the viewport the video shows, and the quality gate checks that it has the video's size.
+    async finishStep({ screenshotFile, assertion, minStepMs = 3000, holdEndMs = 1800, fullPage = false }) {
       if (!activeStep) {
         throw new Error('finishStep called without an active step');
       }
@@ -212,7 +214,7 @@ export function createProofSession(page, { outDir, screenshotDir }) {
       await fs.mkdir(screenshotDir, { recursive: true });
       await page.screenshot({
         path: path.join(screenshotDir, screenshotFile),
-        fullPage: true,
+        fullPage,
       });
 
       completedSteps.push({
@@ -221,6 +223,7 @@ export function createProofSession(page, { outDir, screenshotDir }) {
         title: activeStep.title,
         assertion,
         screenshot: `screenshots/${screenshotFile}`,
+        ...(fullPage ? { fullPage: true } : {}),
         leadInSeconds: activeStep.leadInSeconds,
         actionCount: stepActions.length,
         minActionGapSeconds,

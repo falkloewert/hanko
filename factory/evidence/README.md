@@ -16,7 +16,7 @@ It refuses to run if the managed paths have uncommitted changes, and prints what
 
 | Path in the project | Owner | Installer |
 |---|---|---|
-| `factory/evidence/` (Dockerfile, scripts, `run-evidence.sh`, `lib.sh`, `seed-reset/`, this README, `VERSION`) | kit | overwritten on `--update` (header: managed, do not edit) |
+| `factory/evidence/` (Dockerfile, scripts, `run-evidence.sh`, `lib.sh`, `seed-reset/`, `converters/`, this README, `VERSION`) | kit | overwritten on `--update` (header: managed, do not edit) |
 | `.github/workflows/level1-evidence.yml` | kit, rendered from the config | overwritten on `--update` |
 | `factory/evidence/tests/*.spec.mjs` | project | never touched |
 | `factory/evidence.config.sh` | project | commented template only if missing |
@@ -41,8 +41,34 @@ leaves the sandbox. The quality gate (`specs_use_sandbox_fixture`) fails if any 
 A test that opens another browser context (a second window or device) fences it with `fenceContext(context)`
 from the same module and checks the returned list; the proof video records one page, so a second tab's part of
 a proof runs through the app's API.
+Step screenshots (`finishStep`) show the viewport, the frame the video shows; the gate fails a screenshot of
+another size than the video. A step that needs the whole scrolled page passes `finishStep({ ..., fullPage: true })`
+(same width, taller is fine).
 Unit test runners of the project collect `*.spec.mjs` by default: exclude the factory folder from them (vitest
 `test.exclude`, jest `testPathIgnorePatterns`, CI scripts that list test files); `install.sh` points out the configs it finds. Quality gate and report formats: see the skill `level1-evidence`.
+
+## Unit tests
+
+`UNIT_CMD` prints TAP case lines (`ok N - name`, `not ok N - name`, `# SKIP`). Where it runs:
+- `UNIT_RUNNER=service`, own test service (the usual case): any project whose tests need installed
+  dependencies. Production images drop dev dependencies, so do not run the tests in the app service. Add a
+  service `unit` built from `factory/unit/Dockerfile` (installs all dependencies including dev ones,
+  `command: sleep infinity`), on the sandbox network, and `UNIT_SERVICE=unit`. Tests that use the database
+  wait for the migrated database: the app usually migrates on start, so `depends_on: { web: { condition: service_healthy } }`.
+- `UNIT_RUNNER=node`: a throwaway `node` container without network, repository read-only. Only for tests
+  without installed dependencies (`node --test` on plain modules); with `node_modules` to install it cannot work.
+- `UNIT_RUNNER=service` with the app service (`UNIT_SERVICE=web`): only if the app image has the test runner (the demo).
+
+Runners without TAP output: `converters/gotest-tap.sh` turns `go test -json` into TAP (every test and
+subtest a case, a package that fails without a failing test, e.g. a build error, a red case of its own).
+Copy it into the unit image (`COPY factory/evidence/converters/gotest-tap.sh /usr/local/bin/factory-gotest-tap`)
+and set `UNIT_CMD='go test -json ./... >/tmp/gotest.json 2>&1; rc=$?; factory-gotest-tap </tmp/gotest.json; exit $rc'` (no pipe: `sh` has no pipefail, and the exit code of `go test` must reach the runner). `converters/selftest.sh` checks it
+against recorded output.
+
+Red unit cases: the report names their test file (the runner's `location:`, the package for Go, or a path in
+the case name) and says whether this change touches it (the file, its package, a source file of the same
+name). "Not touched by this change, possibly flaky (re-run)" is a hint for the human (it does not follow
+imports); without a change set or for an unmatched package it says "cannot tell". The verdict stays FAIL.
 
 ## Database reset (`seed-reset`, PostgreSQL)
 
@@ -98,7 +124,7 @@ Plain `KEY=value`, sourced by bash. Required: `PROJECT_PREFIX`, `APP_URL`, `MOCK
 | `RESET_REQUESTS` | empty | `METHOD URL; METHOD URL`, sent before every test |
 | `ROUTED_FIXTURES` | empty | `<url glob> => <file in the evidence container>; ...` for hosts outside the sandbox |
 | `ALLOWED_ORIGINS` | empty | Extra origins the browser may reach (`;`-separated); everything else is blocked and fails the test |
-| `UNIT_RUNNER` | `node` | `node` (throwaway container, repo read-only, no network), `service` (`compose exec`), `none` |
+| `UNIT_RUNNER` | `node` | `node` (throwaway container, repo read-only, no network; only for tests without installed dependencies), `service` (`compose exec`, see "Unit tests"), `none` |
 | `UNIT_SERVICE`, `UNIT_NODE_IMAGE`, `UNIT_CMD` | | Service for `service`; image for `node` (default: first `node:` image of the compose file); `sh` snippet printing TAP lines |
 | `UNIT_LABEL` | `Unit Tests` | Wording in the report |
 | `KNOWN_SKIPS` | empty | Unit cases the project skips on purpose, exact names as `UNIT_CMD` prints them (without `# SKIP`), one per line. They are listed in the report as known skips; any other skip still fails the gate. An entry that no longer shows up is reported in the run log |
